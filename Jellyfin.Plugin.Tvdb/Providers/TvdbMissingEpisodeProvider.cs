@@ -182,7 +182,7 @@ namespace Jellyfin.Plugin.Tvdb.Providers
 
             // Get seasons that does not match the TVDB seasons and has no episodes
             var orphanedSeasons = existingSeasons
-                .Where(season => !allSeasons.Contains(season.IndexNumber!.Value) && season.GetEpisodes().Count == 0)
+                .Where(season => season.IsVirtualItem && !allSeasons.Contains(season.IndexNumber!.Value) && season.GetEpisodes().Count == 0)
                 .ToList();
 
             DeleteVirtualItems(orphanedSeasons);
