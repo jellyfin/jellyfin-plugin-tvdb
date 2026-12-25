@@ -83,7 +83,7 @@ namespace Jellyfin.Plugin.Tvdb
             }
 
             var path = uri.AbsolutePath;
-            return path.LastIndexOf('/') < path.Length - 1;
+            return path.LastIndexOf('/', StringComparison.Ordinal) < path.Length - 1;
         }
 
         /// <summary>

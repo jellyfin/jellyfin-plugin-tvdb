@@ -200,9 +200,9 @@ namespace Jellyfin.Plugin.Tvdb.Providers
             var tvdbId = series.GetTvdbId();
             var allEpisodes = RemoveAllMissingEpisodesOnRefresh
                 ? Array.Empty<EpisodeBaseRecord>()
-                : allEpisodesRemote ??
-                await GetAllEpisodes(tvdbId, series.DisplayOrder, season.GetPreferredMetadataLanguage())
-                    .ConfigureAwait(false);
+                : allEpisodesRemote
+                    ?? await GetAllEpisodes(tvdbId, series.DisplayOrder, season.GetPreferredMetadataLanguage())
+                        .ConfigureAwait(false);
             // Skip if called from HandleSeries since it will be filtered there, allEpisodesRemote will not be null when called from HandleSeries
             // Remove specials if IncludeMissingSpecials is false
             if (allEpisodesRemote is null && !IncludeMissingSpecials)
@@ -353,7 +353,7 @@ namespace Jellyfin.Plugin.Tvdb.Providers
                 // Fetch all episodes for the series
                 var seriesInfo = await _tvdbClientManager.GetSeriesEpisodesAsync(tvdbId, acceptedLanguage, displayOrder, CancellationToken.None).ConfigureAwait(false);
                 var allEpisodes = seriesInfo.Episodes;
-                if (allEpisodes is null || !allEpisodes.Any())
+                if (allEpisodes is null || allEpisodes.Count == 0)
                 {
                     _logger.LogWarning("Unable to get episodes from TVDB: Episode Query returned null for TVDB Id: {TvdbId}", tvdbId);
                     return Array.Empty<EpisodeBaseRecord>();
