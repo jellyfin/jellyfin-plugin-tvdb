@@ -56,6 +56,8 @@ namespace Jellyfin.Plugin.Tvdb.Providers
 
         private static bool IncludeOriginalCountryInTags => TvdbPlugin.Instance?.Configuration.IncludeOriginalCountryInTags ?? false;
 
+        private static bool OriginalTitle => TvdbPlugin.Instance?.Configuration.OriginalTitle ?? false;
+
         /// <inheritdoc/>
         public async Task<IEnumerable<RemoteSearchResult>> GetSearchResults(MovieInfo searchInfo, CancellationToken cancellationToken)
         {
@@ -126,7 +128,12 @@ namespace Jellyfin.Plugin.Tvdb.Providers
 
             if (!tvdbId.HasValue)
             {
-                _logger.LogWarning("No valid tvdb id found for movie {TvdbId}:{MovieName}", tvdbId, movieInfo.Name);
+                _logger.LogWarning(
+                    "No valid tvdb id found for movie {MovieName}. Tried imdb: {ImdbId}, zap2it: {Zap2ItId}, tmdb: {TmdbId}",
+                    movieInfo.Name,
+                    movieInfo.GetProviderId(MetadataProvider.Imdb),
+                    movieInfo.GetProviderId(MetadataProvider.Zap2It),
+                    movieInfo.GetProviderId(MetadataProvider.Tmdb));
                 return Array.Empty<RemoteSearchResult>();
             }
 
@@ -152,7 +159,7 @@ namespace Jellyfin.Plugin.Tvdb.Providers
                 Name = movie.Translations.GetTranslatedNamedOrDefault(language) ?? TvdbUtils.ReturnOriginalLanguageOrDefault(movie.Name),
                 Overview = movie.Translations.GetTranslatedOverviewOrDefault(language)?.Trim(),
                 SearchProviderName = Name,
-                ImageUrl = movie.Image
+                ImageUrl = TvdbUtils.GetImageUrlOrDefault(movie.Image)
             };
 
             if (DateTime.TryParse(movie.First_release.Date, out var date))
@@ -218,12 +225,14 @@ namespace Jellyfin.Plugin.Tvdb.Providers
             IReadOnlyList<SearchResult> result;
             try
             {
-                result = await _tvdbClientManager.GetMovieByNameAsync(comparableName, cancellationToken)
+                result = await TvdbUtils.SearchByNameAsync(
+                        parsedName.Name,
+                        query => _tvdbClientManager.GetMovieByNameAsync(query, cancellationToken))
                     .ConfigureAwait(false);
             }
             catch (Exception e)
             {
-                _logger.LogError(e, "No movie results found for {Name}", comparableName);
+                _logger.LogError(e, "No movie results found for {Name}", parsedName.Name);
                 return new List<RemoteSearchResult>();
             }
 
@@ -251,7 +260,7 @@ namespace Jellyfin.Plugin.Tvdb.Providers
                     SearchProviderName = Name
                 };
 
-                if (!string.IsNullOrEmpty(movieSearchResult.Image_url))
+                if (TvdbUtils.IsValidImageUrl(movieSearchResult.Image_url))
                 {
                     remoteSearchResult.ImageUrl = movieSearchResult.Image_url;
                 }
@@ -348,7 +357,12 @@ namespace Jellyfin.Plugin.Tvdb.Providers
 
             if (string.IsNullOrWhiteSpace(tvdbIdTxt))
             {
-                _logger.LogWarning("No valid tvdb id found for movie {TvdbId}:{MovieName}", tvdbIdTxt, movieInfo.Name);
+                _logger.LogWarning(
+                    "No valid tvdb id found for movie {MovieName}. Tried imdb: {ImdbId}, zap2it: {Zap2ItId}, tmdb: {TmdbId}",
+                    movieInfo.Name,
+                    imdbId,
+                    zap2It,
+                    tmdbId);
                 return;
             }
 
@@ -397,7 +411,12 @@ namespace Jellyfin.Plugin.Tvdb.Providers
             // Reverts to OriginalName if no translation is found
             movie.Name = tvdbMovie.Translations.GetTranslatedNamedOrDefault(info.MetadataLanguage) ?? TvdbUtils.ReturnOriginalLanguageOrDefault(tvdbMovie.Name);
             movie.Overview = tvdbMovie.Translations.GetTranslatedOverviewOrDefault(info.MetadataLanguage);
-            movie.OriginalTitle = tvdbMovie.Name;
+
+            if (OriginalTitle)
+            {
+                movie.OriginalTitle = tvdbMovie.Name;
+            }
+
             result.ResultLanguage = info.MetadataLanguage;
             // Attempts to default to USA if not found
             movie.OfficialRating = tvdbMovie.ContentRatings?.FirstOrDefault(x => string.Equals(x.Country, TvdbCultureInfo.GetCountryInfo(info.MetadataCountryCode)?.ThreeLetterISORegionName, StringComparison.OrdinalIgnoreCase))?.Name ?? tvdbMovie.ContentRatings?.FirstOrDefault(x => string.Equals(x.Country, "usa", StringComparison.OrdinalIgnoreCase))?.Name;
@@ -461,7 +480,7 @@ namespace Jellyfin.Plugin.Tvdb.Providers
                     Name = currentPerson.PersonName.Trim()
                 };
 
-                if (!string.IsNullOrEmpty(currentPerson.PersonImgURL))
+                if (TvdbUtils.IsValidImageUrl(currentPerson.PersonImgURL))
                 {
                     person.ImageUrl = currentPerson.PersonImgURL;
                 }

@@ -52,6 +52,8 @@ namespace Jellyfin.Plugin.Tvdb.Providers
 
         private static bool IncludeOriginalCountryInTags => TvdbPlugin.Instance?.Configuration.IncludeOriginalCountryInTags ?? false;
 
+        private static bool OriginalTitle => TvdbPlugin.Instance?.Configuration.OriginalTitle ?? false;
+
         /// <inheritdoc />
         public async Task<IEnumerable<RemoteSearchResult>> GetSearchResults(SeriesInfo searchInfo, CancellationToken cancellationToken)
         {
@@ -130,7 +132,12 @@ namespace Jellyfin.Plugin.Tvdb.Providers
 
             if (!tvdbId.HasValue)
             {
-                _logger.LogWarning("No valid tvdb id found for series {TvdbId}:{SeriesName}", tvdbId, seriesInfo.Name);
+                _logger.LogWarning(
+                    "No valid tvdb id found for series {SeriesName}. Tried imdb: {ImdbId}, zap2it: {Zap2ItId}, tmdb: {TmdbId}",
+                    seriesInfo.Name,
+                    seriesInfo.GetProviderId(MetadataProvider.Imdb),
+                    seriesInfo.GetProviderId(MetadataProvider.Zap2It),
+                    seriesInfo.GetProviderId(MetadataProvider.Tmdb));
                 return Array.Empty<RemoteSearchResult>();
             }
 
@@ -156,7 +163,7 @@ namespace Jellyfin.Plugin.Tvdb.Providers
                 Name = series.Translations.GetTranslatedNamedOrDefault(language) ?? TvdbUtils.ReturnOriginalLanguageOrDefault(series.Name),
                 Overview = series.Translations.GetTranslatedOverviewOrDefault(language)?.Trim() ?? TvdbUtils.ReturnOriginalLanguageOrDefault(series.Overview?.Trim()),
                 SearchProviderName = Name,
-                ImageUrl = series.Image
+                ImageUrl = TvdbUtils.GetImageUrlOrDefault(series.Image)
             };
 
             if (DateTime.TryParse(series.FirstAired, out var date))
@@ -213,7 +220,12 @@ namespace Jellyfin.Plugin.Tvdb.Providers
 
             if (string.IsNullOrWhiteSpace(tvdbIdTxt))
             {
-                _logger.LogWarning("No valid tvdb id found for series {TvdbId}:{SeriesName}", tvdbIdTxt, seriesInfo.Name);
+                _logger.LogWarning(
+                    "No valid tvdb id found for series {SeriesName}. Tried imdb: {ImdbId}, zap2it: {Zap2ItId}, tmdb: {TmdbId}",
+                    seriesInfo.Name,
+                    imdbId,
+                    zap2It,
+                    tmdbId);
                 return;
             }
 
@@ -317,12 +329,14 @@ namespace Jellyfin.Plugin.Tvdb.Providers
             IReadOnlyList<SearchResult> result;
             try
             {
-                result = await _tvdbClientManager.GetSeriesByNameAsync(comparableName, language, cancellationToken)
+                result = await TvdbUtils.SearchByNameAsync(
+                        parsedName.Name,
+                        query => _tvdbClientManager.GetSeriesByNameAsync(query, language, cancellationToken))
                     .ConfigureAwait(false);
             }
             catch (Exception e)
             {
-                _logger.LogError(e, "No series results found for {Name}", comparableName);
+                _logger.LogError(e, "No series results found for {Name}", parsedName.Name);
                 return new List<RemoteSearchResult>();
             }
 
@@ -350,7 +364,7 @@ namespace Jellyfin.Plugin.Tvdb.Providers
                     SearchProviderName = Name
                 };
 
-                if (!string.IsNullOrEmpty(seriesSearchResult.Image_url))
+                if (TvdbUtils.IsValidImageUrl(seriesSearchResult.Image_url))
                 {
                     remoteSearchResult.ImageUrl = seriesSearchResult.Image_url;
                 }
@@ -385,7 +399,7 @@ namespace Jellyfin.Plugin.Tvdb.Providers
             return list
                 .OrderBy(i => i.Titles.Contains(name, StringComparer.OrdinalIgnoreCase) ? 0 : 1)
                 .ThenBy(i => i.Titles.Any(title => title.Contains(parsedName.Name, StringComparison.OrdinalIgnoreCase)) ? 0 : 1)
-                .ThenBy(i => i.SearchResult.ProductionYear.HasValue && i.Item2.ProductionYear.Equals(parsedName.Year) ? 0 : 1)
+                .ThenBy(i => i.SearchResult.ProductionYear.HasValue && i.SearchResult.ProductionYear.Equals(parsedName.Year) ? 0 : 1)
                 .ThenBy(i => i.Titles.Any(title => title.Contains(comparableName, StringComparison.OrdinalIgnoreCase)) ? 0 : 1)
                 .ThenBy(i => list.IndexOf(i))
                 .Select(i => i.SearchResult)
@@ -403,7 +417,7 @@ namespace Jellyfin.Plugin.Tvdb.Providers
                     Role = actor.Name,
                 };
 
-                if (!string.IsNullOrEmpty(actor.PersonImgURL))
+                if (TvdbUtils.IsValidImageUrl(actor.PersonImgURL))
                 {
                     personInfo.ImageUrl = actor.PersonImgURL;
                 }
@@ -443,9 +457,14 @@ namespace Jellyfin.Plugin.Tvdb.Providers
             series.SetTvdbId(tvdbSeries.Id);
             // Tvdb uses 3 letter code for language (prob ISO 639-2)
             // Reverts to OriginalName if no translation is found
-            series.Name = tvdbSeries.Translations.GetTranslatedNamedOrDefault(info.MetadataLanguage) ?? TvdbUtils.ReturnOriginalLanguageOrDefault(tvdbSeries.Name);
             series.Overview = tvdbSeries.Translations.GetTranslatedOverviewOrDefault(info.MetadataLanguage) ?? TvdbUtils.ReturnOriginalLanguageOrDefault(tvdbSeries.Overview);
-            series.OriginalTitle = tvdbSeries.Name;
+
+            if (OriginalTitle)
+            {
+                series.Name = tvdbSeries.Translations.GetTranslatedNamedOrDefault(info.MetadataLanguage) ?? TvdbUtils.ReturnOriginalLanguageOrDefault(tvdbSeries.Name);
+                series.OriginalTitle = tvdbSeries.Name;
+            }
+
             result.ResultLanguage = info.MetadataLanguage;
             series.AirDays = TvdbUtils.GetAirDays(tvdbSeries.AirsDays).ToArray();
             series.AirTime = tvdbSeries.AirsTime;

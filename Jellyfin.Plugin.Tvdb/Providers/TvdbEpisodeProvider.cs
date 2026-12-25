@@ -83,8 +83,9 @@ namespace Jellyfin.Plugin.Tvdb.Providers
         /// <inheritdoc />
         public async Task<MetadataResult<Episode>> GetMetadata(EpisodeInfo info, CancellationToken cancellationToken)
         {
-            if ((info.IndexNumber == null && info.PremiereDate == null)
-                || !info.SeriesProviderIds.IsSupported())
+            // If no direct episode ID, require series identification and episode index/date to look up
+            if (info.GetTvdbId() == 0
+                && ((info.IndexNumber == null && info.PremiereDate == null) || !info.SeriesProviderIds.IsSupported()))
             {
                 _logger.LogDebug("No series identity found for {EpisodeName}", info.Name);
                 return new MetadataResult<Episode>
@@ -178,9 +179,10 @@ namespace Jellyfin.Plugin.Tvdb.Providers
             var episodeTvdbId = searchInfo.GetTvdbId().ToString(CultureInfo.InvariantCulture);
             try
             {
-                if (string.Equals(episodeTvdbId, "0", StringComparison.OrdinalIgnoreCase) || ignoreTvdbIdField || searchInfo.IsAutomated)
+                if (string.Equals(episodeTvdbId, "0", StringComparison.OrdinalIgnoreCase) || ignoreTvdbIdField)
                 {
-                    if (searchInfo.GetTvdbId() == 0)
+                    searchInfo.SeriesProviderIds.TryGetValue(MetadataProvider.Tvdb.ToString(), out var seriesTvdbIdString);
+                    if (string.IsNullOrEmpty(seriesTvdbIdString))
                     {
                         _logger.LogWarning(
                             "Episode S{Season:00}E{Episode:00} not checked as series ID is 0 for {Name}",
@@ -199,7 +201,7 @@ namespace Jellyfin.Plugin.Tvdb.Providers
                             "Episode S{Season:00}E{Episode:00} not found for series {SeriesTvdbId}:{Name}",
                             searchInfo.ParentIndexNumber,
                             searchInfo.IndexNumber,
-                            searchInfo.GetTvdbId(),
+                            seriesTvdbIdString,
                             searchInfo.Name);
                         return result;
                     }
